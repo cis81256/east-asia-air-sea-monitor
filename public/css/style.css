@@ -1072,12 +1072,13 @@ button, input, select {
   }
 
   .topbar {
-    padding: 0 8px;
-    gap: 6px;
+    padding: 0 7px;
+    gap: 5px;
   }
 
   .brand-text h1 {
-    font-size: 13.5px;
+    font-size: 13px;
+    white-space: nowrap;
   }
 
   .region-btn {
@@ -1162,5 +1163,11 @@ button, input, select {
 
   .country-rule-list {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 460px) {
+  .brand-text {
+    display: none;
   }
 }

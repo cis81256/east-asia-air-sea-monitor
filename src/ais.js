@@ -292,7 +292,7 @@ class AisManager {
     for (const v of this.vessels.values()) {
       if (!inBounds(v.lat, v.lon, region.bounds)) continue;
       const isMil = isNavalVessel(v);
-      const country = inferCountryFromMmsi(v.mmsi);
+      const country = inferCountryFromMmsi(v.mmsi, v.name);
       const countryMeta = COUNTRIES[country] || COUNTRIES.ZZ;
 
       out.push({

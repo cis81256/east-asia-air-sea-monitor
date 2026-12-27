@@ -215,12 +215,19 @@ function inferCountryFromHex(hex, registration) {
   return 'ZZ';
 }
 
-function inferCountryFromMmsi(mmsi) {
+function inferCountryFromMmsi(mmsi, vesselName = '') {
   const str = String(mmsi || '').trim();
   if (str.length >= 9) {
     const mid = str.slice(0, 3);
     if (MMSI_MID_MAP[mid]) return MMSI_MID_MAP[mid];
   }
+  const name = String(vesselName || '').toUpperCase();
+  if (/(CHINACOASTGUARD|CHINA\s*COAST\s*GUARD|CCG\b|HAIXUN|HAIJING|PLAN\b|ZHONGGUO)/.test(name)) return 'CN';
+  if (/\b(ROCS|CGA|CG\d{3,4}|PP-\d+)\b/.test(name)) return 'TW';
+  if (/\b(USS|USNS|USCGC)\b/.test(name)) return 'US';
+  if (/\b(JS|JCG|PLH\d+)\b/.test(name)) return 'JP';
+  if (/\b(ROKS|KCG)\b/.test(name)) return 'KR';
+  if (/\b(BRP|PCG)\b/.test(name)) return 'PH';
   return 'ZZ';
 }
 
@@ -252,8 +259,8 @@ function isNavalVessel(ship) {
   if (st === 35 || st === 55) return true;
   const name = (ship.name || '').toUpperCase();
   if (
-    /\b(USS|USNS|ROCS|JS|JCG|ROKS|BRP|HMAS|HMS|HMCS|PLAN|CCG|CGA|CG-\d|NAVY|WARSHIP|DESTROYER|FRIGATE|CORVETTE|PATROL|COAST\s*GUARD)\b/.test(name) ||
-    /(軍艦|巡防艦|驅逐艦|海巡|海警|護衛艦)/.test(name)
+    /\b(USS|USNS|USCGC|ROCS|JS|JCG|ROKS|BRP|HMAS|HMS|HMCS|PLAN|CCG|CGA|CG-\d|CG\d{3,4}|NAVY|WARSHIP|DESTROYER|FRIGATE|CORVETTE|PATROL|COAST\s*GUARD)\b/.test(name) ||
+    /(CHINACOASTGUARD|HAIJING|HAIXUN|軍艦|巡防艦|驅逐艦|海巡|海警|護衛艦)/.test(name)
   ) {
     return true;
   }

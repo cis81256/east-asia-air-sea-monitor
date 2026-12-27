@@ -8,12 +8,17 @@ const {
   inBounds,
 } = require('./classifier');
 
-const CACHE_TTL_MS = 12000;
-const MIL_CACHE_TTL_MS = 15000;
-const FETCH_TIMEOUT_MS = 7000;
+const CACHE_TTL_MS = 14000;
+const MIL_CACHE_TTL_MS = 20000;
+const FETCH_TIMEOUT_MS = 8000;
 
 const regionCache = new Map();
 let milCache = { ts: 0, data: [], provider: null, error: null };
+let lastAdsbFiTs = 0;
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -22,7 +27,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'EastAsiaAirSeaMonitor/1.0 (personal-research)',
+        'User-Agent': 'EastAsiaAirSeaMonitor/1.2 (personal-research)',
         Accept: 'application/json',
       },
     });
@@ -35,50 +40,100 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   }
 }
 
+async function fetchAdsbFiPaced(url) {
+  // opendata.adsb.fi 嚴格限制每秒 1 次請求，確保至少間隔 1.25 秒
+  const wait = Math.max(0, 1250 - (Date.now() - lastAdsbFiTs));
+  if (wait > 0) await sleep(wait);
+  lastAdsbFiTs = Date.now();
+  return fetchJsonWithTimeout(url);
+}
+
 async function fetchMilGlobal() {
   const now = Date.now();
   if (now - milCache.ts < MIL_CACHE_TTL_MS && milCache.data.length > 0) {
     return milCache;
   }
 
-  const endpoints = [
-    { name: 'adsb.lol', url: 'https://api.adsb.lol/v2/mil' },
-    { name: 'adsb.fi', url: 'https://opendata.adsb.fi/api/v2/mil' },
-    { name: 'airplanes.live', url: 'https://api.airplanes.live/v2/mil' },
-  ];
+  // 優先嘗試 adsb.lol，再試節流後的 adsb.fi
+  try {
+    const json = await fetchJsonWithTimeout('https://api.adsb.lol/v2/mil');
+    const list = Array.isArray(json.ac) ? json.ac : [];
+    milCache = { ts: Date.now(), data: list, provider: 'adsb.lol', error: null };
+    return milCache;
+  } catch (_) {}
 
-  let lastErr = null;
-  for (const ep of endpoints) {
-    try {
-      const json = await fetchJsonWithTimeout(ep.url);
-      const list = Array.isArray(json.ac) ? json.ac : Array.isArray(json.aircraft) ? json.aircraft : [];
-      milCache = { ts: Date.now(), data: list, provider: ep.name, error: null };
-      return milCache;
-    } catch (err) {
-      lastErr = err.message;
-    }
+  try {
+    const json = await fetchAdsbFiPaced('https://opendata.adsb.fi/api/v2/mil');
+    const list = Array.isArray(json.ac) ? json.ac : [];
+    milCache = { ts: Date.now(), data: list, provider: 'adsb.fi', error: null };
+    return milCache;
+  } catch (err) {
+    milCache = { ...milCache, ts: Date.now(), error: err.message };
+    return milCache;
   }
-  milCache = { ...milCache, ts: Date.now(), error: lastErr || '無法連線至 ADS-B 軍機端點' };
-  return milCache;
 }
 
-async function fetchPointQuery(lat, lon, dist) {
-  const endpoints = [
-    { name: 'adsb.lol', url: `https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/${dist}` },
-    { name: 'adsb.fi', url: `https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${dist}` },
-    { name: 'airplanes.live', url: `https://api.airplanes.live/v2/point/${lat}/${lon}/${dist}` },
-  ];
-  let lastErr = null;
-  for (const ep of endpoints) {
-    try {
-      const json = await fetchJsonWithTimeout(ep.url);
-      const list = Array.isArray(json.ac) ? json.ac : Array.isArray(json.aircraft) ? json.aircraft : [];
-      return { list, provider: ep.name, error: null };
-    } catch (err) {
-      lastErr = err.message;
-    }
+async function fetchPointQueryAdsbLol(lat, lon, dist) {
+  const json = await fetchJsonWithTimeout(`https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/${dist}`);
+  return Array.isArray(json.ac) ? json.ac : [];
+}
+
+async function fetchPointQueryAdsbFi(lat, lon, dist) {
+  const json = await fetchAdsbFiPaced(`https://opendata.adsb.fi/api/v3/lat/${lat}/lon/${lon}/dist/${dist}`);
+  return Array.isArray(json.ac) ? json.ac : Array.isArray(json.aircraft) ? json.aircraft : [];
+}
+
+/**
+ * OpenSky Network 單次框選備援（對雲端機房 IP 非常穩定，涵蓋完整民航與部分軍機）
+ */
+async function fetchOpenSkyBounds(bounds) {
+  const url = `https://opensky-network.org/api/states/all?lamin=${bounds.minLat}&lomin=${bounds.minLon}&lamax=${bounds.maxLat}&lomax=${bounds.maxLon}`;
+  const json = await fetchJsonWithTimeout(url, 9500);
+  const states = Array.isArray(json.states) ? json.states : [];
+  const out = [];
+  for (const s of states) {
+    const hex = String(s[0] || '').toUpperCase().trim();
+    const lon = s[5];
+    const lat = s[6];
+    if (!hex || typeof lat !== 'number' || typeof lon !== 'number') continue;
+    const callsign = String(s[1] || '').trim();
+    const baroM = typeof s[7] === 'number' ? s[7] : (typeof s[13] === 'number' ? s[13] : null);
+    const altFt = s[8] ? 0 : (baroM != null ? Math.round(baroM * 3.28084) : null);
+    const velMs = typeof s[9] === 'number' ? s[9] : null;
+    const speedKt = velMs != null ? Math.round(velMs * 1.94384) : null;
+    const track = typeof s[10] === 'number' ? Math.round(s[10]) : 0;
+    const vrMs = typeof s[11] === 'number' ? s[11] : null;
+    const squawk = s[14] || null;
+    const rawPseudo = { hex, flight: callsign, lat, lon };
+    const isMil = isMilitaryAircraft(rawPseudo);
+    const country = inferCountryFromHex(hex, '');
+    const countryMeta = COUNTRIES[country] || COUNTRIES.ZZ;
+
+    out.push({
+      id: `air_${hex}`,
+      domain: 'air',
+      category: isMil ? 'mil_air' : 'civ_air',
+      isMilitary: isMil,
+      callsign: callsign || hex,
+      name: s[2] ? `${s[2]} 航空器` : (isMil ? '軍用航空器' : '民航飛行器'),
+      hex,
+      registration: null,
+      aircraftType: null,
+      country,
+      countryName: countryMeta.name,
+      lat: Number(lat.toFixed(5)),
+      lon: Number(lon.toFixed(5)),
+      altFt,
+      speedKt,
+      heading: track,
+      squawk,
+      verticalRate: vrMs != null ? Math.round(vrMs * 196.85) : null,
+      seenSec: 0,
+      source: 'live',
+      provider: 'OpenSky',
+    });
   }
-  return { list: [], provider: null, error: lastErr };
+  return out;
 }
 
 function normalizeAircraft(raw, forcedMil = false, provider = 'adsb.lol') {
@@ -133,9 +188,6 @@ function normalizeAircraft(raw, forcedMil = false, provider = 'adsb.lol') {
   };
 }
 
-/**
- * 離線或展示用模擬航空器（僅在使用者手動開啟展示模式或 API 離線時使用）
- */
 const DEMO_AIRCRAFT_SEEDS = [
   { hex: '8991A2', callsign: 'ROCAF21', name: 'F-16V 戰隼式戰鬥機', aircraftType: 'F16', isMil: true, country: 'TW', lat: 24.82, lon: 120.72, altFt: 22000, speedKt: 440, heading: 25 },
   { hex: '8991B8', callsign: 'ROCAF08', name: 'E-2K 鷹眼空中預警機', aircraftType: 'E2', isMil: true, country: 'TW', lat: 23.45, lon: 120.12, altFt: 24500, speedKt: 270, heading: 185 },
@@ -160,7 +212,6 @@ function getDemoAircraft(regionId) {
   const elapsedHours = (Date.now() - bootTime) / 3600000;
 
   return DEMO_AIRCRAFT_SEEDS.map((seed) => {
-    // 依航向來回巡航移動（每 25 分鐘折返避免飛出區域）
     const phase = Math.sin(elapsedHours * 4.5 + seed.lat) * 0.28;
     const rad = (seed.heading * Math.PI) / 180;
     const dLat = Math.cos(rad) * phase;
@@ -199,15 +250,9 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
   const region = REGIONS[regionId] || REGIONS.taiwan;
 
   if (forceDemo) {
-    const demo = getDemoAircraft(region.id);
     return {
-      items: demo,
-      meta: {
-        mode: 'demo',
-        provider: 'demo-sim',
-        updatedAt: new Date().toISOString(),
-        error: null,
-      },
+      items: getDemoAircraft(region.id),
+      meta: { mode: 'demo', provider: 'demo-sim', updatedAt: new Date().toISOString(), error: null },
     };
   }
 
@@ -217,12 +262,12 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
   }
 
   const byHex = new Map();
-  let activeProvider = null;
-  let errors = [];
+  const providersUsed = new Set();
+  const errors = [];
 
-  // 1. 抓全球軍機端點並過濾至當前區域範圍（確保軍機不遺漏）
+  // 1. 抓全球軍機端點（adsb.lol 優先，失敗則走節流 adsb.fi）
   const milRes = await fetchMilGlobal();
-  if (milRes.provider) activeProvider = milRes.provider;
+  if (milRes.provider) providersUsed.add(milRes.provider);
   if (milRes.error) errors.push(milRes.error);
 
   for (const raw of milRes.data) {
@@ -232,54 +277,97 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
     }
   }
 
-  // 2. 平行查詢區域內的點位半徑（涵蓋民航與未標記在 /mil 的載具）
-  const pointResults = await Promise.all(
-    region.adsbQueries.map((q) => fetchPointQuery(q.lat, q.lon, q.dist))
-  );
-
-  for (const res of pointResults) {
-    if (res.provider && !activeProvider) activeProvider = res.provider;
-    if (res.error) errors.push(res.error);
-    for (const raw of res.list) {
-      const norm = normalizeAircraft(raw, false, res.provider || 'adsb');
-      if (!norm || !inBounds(norm.lat, norm.lon, region.bounds)) continue;
-      const existing = byHex.get(norm.hex);
-      if (existing) {
-        // 保留 /mil 的軍機標記，並補齊資訊
-        byHex.set(norm.hex, {
-          ...norm,
-          isMilitary: existing.isMilitary || norm.isMilitary,
-          category: existing.isMilitary || norm.isMilitary ? 'mil_air' : 'civ_air',
-        });
-      } else {
-        byHex.set(norm.hex, norm);
+  // 2. 優先用 adsb.lol 抓區域航機（無每秒限制）
+  let areaGotLive = false;
+  try {
+    const lolResults = await Promise.all(
+      region.adsbQueries.map((q) => fetchPointQueryAdsbLol(q.lat, q.lon, q.dist))
+    );
+    for (const list of lolResults) {
+      if (list.length > 0) areaGotLive = true;
+      for (const raw of list) {
+        const norm = normalizeAircraft(raw, false, 'adsb.lol');
+        if (!norm || !inBounds(norm.lat, norm.lon, region.bounds)) continue;
+        const prev = byHex.get(norm.hex);
+        byHex.set(norm.hex, prev ? { ...norm, isMilitary: prev.isMilitary || norm.isMilitary, category: (prev.isMilitary || norm.isMilitary) ? 'mil_air' : 'civ_air' } : norm);
       }
+    }
+    if (areaGotLive) providersUsed.add('adsb.lol');
+  } catch (err) {
+    errors.push(err.message);
+  }
+
+  // 3. 若 adsb.lol 在雲端機房無法連線，改用 OpenSky Network 單次框選（極快且穩！）
+  if (!areaGotLive) {
+    try {
+      const osList = await fetchOpenSkyBounds(region.bounds);
+      if (osList.length > 0) {
+        areaGotLive = true;
+        providersUsed.add('OpenSky');
+        for (const norm of osList) {
+          const prev = byHex.get(norm.hex);
+          if (prev) {
+            // 保留 adsb.fi /mil 帶來的機型與軍機標籤，同時更新最新座標
+            byHex.set(norm.hex, {
+              ...norm,
+              name: prev.name !== '軍用航空器' ? prev.name : norm.name,
+              aircraftType: prev.aircraftType || norm.aircraftType,
+              registration: prev.registration || norm.registration,
+              isMilitary: prev.isMilitary || norm.isMilitary,
+              category: (prev.isMilitary || norm.isMilitary) ? 'mil_air' : 'civ_air',
+            });
+          } else {
+            byHex.set(norm.hex, norm);
+          }
+        }
+      }
+    } catch (err) {
+      errors.push(err.message);
+    }
+  }
+
+  // 4. 若 OpenSky 也剛好受限，最後再以節流方式查 adsb.fi（僅查中心 1 點避免 429）
+  if (!areaGotLive && region.adsbQueries.length > 0) {
+    try {
+      const q = region.adsbQueries[0];
+      const fiList = await fetchPointQueryAdsbFi(q.lat, q.lon, q.dist);
+      if (fiList.length > 0) {
+        areaGotLive = true;
+        providersUsed.add('adsb.fi');
+        for (const raw of fiList) {
+          const norm = normalizeAircraft(raw, false, 'adsb.fi');
+          if (!norm || !inBounds(norm.lat, norm.lon, region.bounds)) continue;
+          const prev = byHex.get(norm.hex);
+          byHex.set(norm.hex, prev ? { ...norm, isMilitary: prev.isMilitary || norm.isMilitary, category: (prev.isMilitary || norm.isMilitary) ? 'mil_air' : 'civ_air' } : norm);
+        }
+      }
+    } catch (err) {
+      errors.push(err.message);
     }
   }
 
   let items = Array.from(byHex.values());
   let mode = 'live';
 
-  // 若網路無法連外且完全抓不到任何航空器，可回傳展示模擬資料以免畫面空白
-  if (items.length === 0 && includeDemoOnEmpty && errors.length > 0) {
+  if (items.length === 0 && includeDemoOnEmpty) {
     items = getDemoAircraft(region.id);
     mode = 'demo-fallback';
   }
 
-  // 東亞大範圍時優先保留全部軍機並限制過多民航機以免手機瀏覽器卡頓
   if (items.length > 900) {
     const mils = items.filter((x) => x.isMilitary);
     const civs = items.filter((x) => !x.isMilitary).slice(0, Math.max(0, 900 - mils.length));
     items = [...mils, ...civs];
   }
 
+  const providerStr = Array.from(providersUsed).join(' + ') || 'demo-sim';
   const result = {
     items,
     meta: {
       mode,
-      provider: activeProvider || (mode.startsWith('demo') ? 'demo-sim' : 'none'),
+      provider: mode === 'live' ? providerStr : 'demo-sim',
       updatedAt: new Date().toISOString(),
-      error: errors.length > 0 && mode !== 'live' ? errors[0] : null,
+      error: mode === 'live' ? null : (errors[0] || null),
     },
   };
 

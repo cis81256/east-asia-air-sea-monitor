@@ -34,29 +34,39 @@
     },
   };
 
+  // 全部採用免 API Key、無浮水印的公開圖磚來源
   const BASEMAPS = {
     dark: {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      options: {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        subdomains: 'abcd',
-        maxZoom: 18,
-      },
+      layers: [
+        {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+          options: { attribution: 'Tiles &copy; Esri', maxZoom: 16 },
+        },
+        {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+          options: { attribution: '', maxZoom: 16, opacity: 0.85 },
+        },
+      ],
     },
     satellite: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      options: {
-        attribution: 'Tiles &copy; Esri',
-        maxZoom: 18,
-      },
+      layers: [
+        {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          options: { attribution: 'Tiles &copy; Esri', maxZoom: 18 },
+        },
+        {
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+          options: { attribution: '', maxZoom: 18, opacity: 0.85 },
+        },
+      ],
     },
     light: {
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      options: {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        subdomains: 'abcd',
-        maxZoom: 18,
-      },
+      layers: [
+        {
+          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          options: { attribution: '&copy; OpenStreetMap contributors', maxZoom: 18 },
+        },
+      ],
     },
   };
 
@@ -123,7 +133,12 @@
 
   L.control.zoom({ position: 'topright' }).addTo(map);
 
-  let activeTileLayer = L.tileLayer(BASEMAPS.dark.url, BASEMAPS.dark.options).addTo(map);
+  function createBasemapGroup(key) {
+    const cfg = BASEMAPS[key] || BASEMAPS.dark;
+    return L.layerGroup(cfg.layers.map((l) => L.tileLayer(l.url, l.options)));
+  }
+
+  let activeTileLayer = createBasemapGroup('dark').addTo(map);
   const markerLayer = L.layerGroup().addTo(map);
   const overlayLayer = L.layerGroup().addTo(map);
   const vectorLayer = L.layerGroup().addTo(map);
@@ -640,8 +655,8 @@
       state.basemap = key;
       document.querySelectorAll('.basemap-btn').forEach((b) => b.classList.toggle('active', b === btn));
       map.removeLayer(activeTileLayer);
-      activeTileLayer = L.tileLayer(BASEMAPS[key].url, BASEMAPS[key].options).addTo(map);
-      activeTileLayer.bringToBack();
+      activeTileLayer = createBasemapGroup(key).addTo(map);
+      activeTileLayer.eachLayer((l) => l.bringToBack && l.bringToBack());
     });
   });
 
