@@ -257,11 +257,18 @@ class AisManager {
     }
 
     existing.updatedAt = Date.now();
+    // 真 LRU：先刪再寫，讓剛更新的船隻移至最新尾端
+    this.vessels.delete(mmsi);
     this.vessels.set(mmsi, existing);
 
-    if (this.vessels.size > 2500) {
-      const oldestKey = this.vessels.keys().next().value;
-      if (oldestKey) this.vessels.delete(oldestKey);
+    // 提高上限至 8000 艘涵蓋整個東亞，且淘汰時永遠保護軍艦／海巡／海警
+    if (this.vessels.size > 8000) {
+      for (const [k, candidate] of this.vessels.entries()) {
+        if (!isNavalVessel(candidate)) {
+          this.vessels.delete(k);
+          break;
+        }
+      }
     }
   }
 

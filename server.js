@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { REGIONS, COUNTRIES } = require('./src/classifier');
-const { getAircraftByRegion } = require('./src/adsb');
+const { getAircraftByRegion, getAdsbHealth } = require('./src/adsb');
 const { AisManager } = require('./src/ais');
 const { lookupAircraftPhoto, lookupVesselPhoto } = require('./src/photos');
 
@@ -121,9 +121,11 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/status' && req.method === 'GET') {
       return sendJson(res, 200, {
         ok: true,
+        version: '1.5-seq-poller',
         serverTime: new Date().toISOString(),
         regions: REGIONS,
         countries: COUNTRIES,
+        adsb: getAdsbHealth(),
         ais: aisManager.getStatus(),
       });
     }

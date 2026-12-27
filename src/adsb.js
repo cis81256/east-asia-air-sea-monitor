@@ -8,13 +8,12 @@ const {
   inBounds,
 } = require('./classifier');
 
-const STALE_AIRCRAFT_MS = 3 * 60 * 1000; // 3 分鐘未更新即移除
-const FAST_CYCLE_MS = 18000; // 台灣與軍機每 18 秒更新
-const EAST_ASIA_CYCLE_MS = 45000; // 日韓菲陸周邊每 45 秒背景輪詢
-const ADSB_FI_MIN_GAP_MS = 1400; // adsb.fi 嚴格節流 >= 1.4 秒，徹底避免 429
-const ADSB_LOL_TIMEOUT_MS = 3000; // 快速偵測 adsb.lol 是否被雲端 IP 擋住
-const ADSB_FI_TIMEOUT_MS = 7000;
-const PROVIDER_COOLDOWN_MS = 15 * 60 * 1000; // 失敗來源冷卻 15 分鐘不重複卡頓
+const STALE_AIRCRAFT_MS = 4 * 60 * 1000; // 4 分鐘未更新才移除
+const CYCLE_PAUSE_MS = 16000; // 每輪結束休息 16 秒
+const ADSB_FI_MIN_GAP_MS = 2600; // 嚴格單一循序間隔 >= 2.6 秒，徹底杜絕 429
+const ADSB_LOL_TIMEOUT_MS = 2800;
+const ADSB_FI_TIMEOUT_MS = 8000;
+const PROVIDER_COOLDOWN_MS = 20 * 60 * 1000;
 
 const EAST_ASIA_BOUNDS = REGIONS.east_asia.bounds;
 
@@ -27,15 +26,14 @@ const EXTRA_EAST_ASIA_HUBS = [
   { name: '馬尼拉／呂宋', lat: 15.0, lon: 121.0, dist: 250 },
 ];
 
-const aircraftStore = new Map(); // hex -> normalized + _updatedAt
+const aircraftStore = new Map();
 let adsbLolCooldownUntil = 0;
 let lastAdsbFiTs = 0;
 let activeProvider = null;
 let lastUpdatedAt = null;
 let lastError = null;
-let pollerStarted = false;
-let fastCycleRunning = false;
-let eastAsiaCycleRunning = false;
+let hubCursor = 0;
+let loopStarted = false;
 let initialReadyResolve = null;
 const initialReadyPromise = new Promise((resolve) => {
   initialReadyResolve = resolve;
@@ -52,12 +50,14 @@ async function fetchJsonWithTimeout(url, timeoutMs) {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'EastAsiaAirSeaMonitor/1.4 (+https://github.com/cis81256/east-asia-air-sea-monitor)',
+        'User-Agent': 'EastAsiaAirSeaMonitor/1.5 (+https://github.com/cis81256/east-asia-air-sea-monitor)',
         Accept: 'application/json',
       },
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      const err = new Error(`HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
     }
     return await res.json();
   } finally {
@@ -65,15 +65,22 @@ async function fetchJsonWithTimeout(url, timeoutMs) {
   }
 }
 
-async function fetchAdsbFiPaced(url) {
+async function fetchAdsbFiSequential(url) {
   const wait = Math.max(0, ADSB_FI_MIN_GAP_MS - (Date.now() - lastAdsbFiTs));
   if (wait > 0) await sleep(wait);
   lastAdsbFiTs = Date.now();
-  return fetchJsonWithTimeout(url, ADSB_FI_TIMEOUT_MS);
+  try {
+    return await fetchJsonWithTimeout(url, ADSB_FI_TIMEOUT_MS);
+  } catch (err) {
+    // 若仍偶遇 429，主動多退避 12 秒
+    if (err && err.status === 429) {
+      lastAdsbFiTs = Date.now() + 12000;
+    }
+    throw err;
+  }
 }
 
 async function fetchSmart(lolUrl, fiUrl) {
-  // 若 adsb.lol 未處於冷卻期，先用短超時嘗試；若被雲端機房阻擋立刻切冷卻 15 分鐘改直走 adsb.fi
   if (Date.now() >= adsbLolCooldownUntil) {
     try {
       const json = await fetchJsonWithTimeout(lolUrl, ADSB_LOL_TIMEOUT_MS);
@@ -84,7 +91,7 @@ async function fetchSmart(lolUrl, fiUrl) {
     }
   }
 
-  const json = await fetchAdsbFiPaced(fiUrl);
+  const json = await fetchAdsbFiSequential(fiUrl);
   const list = Array.isArray(json.ac) ? json.ac : Array.isArray(json.aircraft) ? json.aircraft : [];
   return { list, provider: 'adsb.fi' };
 }
@@ -143,7 +150,7 @@ function normalizeAircraft(raw, forcedMil = false, provider = 'adsb.fi') {
 }
 
 function upsertBatch(list, forcedMil, provider) {
-  let added = 0;
+  let count = 0;
   for (const raw of list) {
     const norm = normalizeAircraft(raw, forcedMil, provider);
     if (!norm || !inBounds(norm.lat, norm.lon, EAST_ASIA_BOUNDS)) continue;
@@ -158,9 +165,9 @@ function upsertBatch(list, forcedMil, provider) {
       registration: norm.registration || (prev && prev.registration) || null,
       _updatedAt: Date.now(),
     });
-    added++;
+    count++;
   }
-  return added;
+  return count;
 }
 
 function pruneStaleAircraft() {
@@ -173,13 +180,15 @@ function pruneStaleAircraft() {
 }
 
 /**
- * 快速主輪詢：先抓台灣全區（250 NM）＋全球軍機（過濾東亞）
+ * 單一循序背景迴圈：永遠不會有兩個請求同時發出，徹底避免撞 429 頻率限制
+ * 每輪固定順序：台灣全區 -> 全球軍機(東亞) -> 輪流 1 個東亞樞紐 -> 休息 16 秒
  */
-async function runFastCycle() {
-  if (fastCycleRunning) return;
-  fastCycleRunning = true;
-  try {
-    // 1. 台灣全區 250 NM（北台灣＋整個台灣＋海峽＋巴士海峽）
+async function sequentialPollLoop() {
+  let isFirstCycle = true;
+  while (true) {
+    let anySuccess = false;
+
+    // 1. 台灣全區 250 NM（涵蓋北台灣、整個台灣、海峽、巴士海峽）
     try {
       const tw = await fetchSmart(
         'https://api.adsb.lol/v2/lat/23.7/lon/120.95/dist/250',
@@ -189,11 +198,17 @@ async function runFastCycle() {
       activeProvider = tw.provider;
       lastUpdatedAt = new Date().toISOString();
       lastError = null;
+      anySuccess = true;
     } catch (err) {
       lastError = err.message;
     }
 
-    // 2. 全球軍機端點（過濾至東亞範圍）
+    if (initialReadyResolve) {
+      initialReadyResolve();
+      initialReadyResolve = null;
+    }
+
+    // 2. 全球軍機（過濾東亞）
     try {
       const mil = await fetchSmart(
         'https://api.adsb.lol/v2/mil',
@@ -202,28 +217,14 @@ async function runFastCycle() {
       upsertBatch(mil.list, true, mil.provider);
       if (!activeProvider) activeProvider = mil.provider;
       lastUpdatedAt = new Date().toISOString();
-    } catch (err) {
-      if (!lastUpdatedAt) lastError = err.message;
-    }
+      anySuccess = true;
+    } catch (_) {}
 
-    pruneStaleAircraft();
-  } finally {
-    fastCycleRunning = false;
-    if (initialReadyResolve) {
-      initialReadyResolve();
-      initialReadyResolve = null;
-    }
-  }
-}
-
-/**
- * 背景東亞擴展輪詢：依序節流抓取日、韓、菲、上海、香港、沖繩（絕不撞 429）
- */
-async function runEastAsiaCycle() {
-  if (eastAsiaCycleRunning) return;
-  eastAsiaCycleRunning = true;
-  try {
-    for (const hub of EXTRA_EAST_ASIA_HUBS) {
+    // 3. 依序輪詢 2 個（首輪 3 個）東亞樞紐補齊日／韓／菲／沖繩／大陸沿海
+    const hubsPerRound = isFirstCycle ? 3 : 2;
+    for (let i = 0; i < hubsPerRound; i++) {
+      const hub = EXTRA_EAST_ASIA_HUBS[hubCursor % EXTRA_EAST_ASIA_HUBS.length];
+      hubCursor++;
       try {
         const res = await fetchSmart(
           `https://api.adsb.lol/v2/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.dist}`,
@@ -232,38 +233,30 @@ async function runEastAsiaCycle() {
         upsertBatch(res.list, false, res.provider);
         activeProvider = res.provider;
         lastUpdatedAt = new Date().toISOString();
-      } catch (_) {
-        // 單一樞紐暫時失敗不影響其他區域
-      }
+        anySuccess = true;
+      } catch (_) {}
     }
-    pruneStaleAircraft();
-  } finally {
-    eastAsiaCycleRunning = false;
+
+    // 僅在該輪有成功更新時才清理過期航跡，避免暫時性網路波動導致畫面清空成 0
+    if (anySuccess) {
+      pruneStaleAircraft();
+    }
+
+    isFirstCycle = false;
+    await sleep(CYCLE_PAUSE_MS);
   }
 }
 
-function startBackgroundPoller() {
-  if (pollerStarted) return;
-  pollerStarted = true;
-
-  // 伺服器啟動立即先抓台灣＋軍機，完成後緊接著背景補齊整個東亞
-  runFastCycle().then(() => {
-    runEastAsiaCycle();
-  });
-
-  setInterval(() => runFastCycle(), FAST_CYCLE_MS).unref();
-  setInterval(() => runEastAsiaCycle(), EAST_ASIA_CYCLE_MS).unref();
+if (!loopStarted) {
+  loopStarted = true;
+  sequentialPollLoop();
 }
-
-// 載入模組即啟動背景排程
-startBackgroundPoller();
 
 async function getAircraftByRegion(regionId = 'taiwan') {
   const region = REGIONS[regionId] || REGIONS.taiwan;
 
-  // 僅在伺服器剛啟動最初 1～4 秒內尚未抓完第一輪時短暫等候，之後全部 < 5ms 秒回！
   if (aircraftStore.size === 0 && !lastUpdatedAt) {
-    await Promise.race([initialReadyPromise, sleep(4500)]);
+    await Promise.race([initialReadyPromise, sleep(5000)]);
   }
 
   let items = [];
@@ -290,6 +283,17 @@ async function getAircraftByRegion(regionId = 'taiwan') {
   };
 }
 
+function getAdsbHealth() {
+  return {
+    version: '1.5-seq-poller',
+    provider: activeProvider,
+    totalCached: aircraftStore.size,
+    lastUpdatedAt,
+    lastError,
+  };
+}
+
 module.exports = {
   getAircraftByRegion,
+  getAdsbHealth,
 };
