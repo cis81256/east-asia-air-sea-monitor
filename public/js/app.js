@@ -94,6 +94,7 @@
 
   const clientPhotoCache = new Map();
   let photoFetchSeq = 0;
+  let tracksFetchSeq = 0;
 
   // 載入已儲存偏好
   function loadAppSettings() {
@@ -230,6 +231,7 @@
   }
 
   async function fetchTracks() {
+    const mySeq = ++tracksFetchSeq;
     const refreshBtn = document.getElementById('btnRefresh');
     refreshBtn.classList.add('spinning');
 
@@ -252,9 +254,13 @@
       state.backendAvailable = false;
     }
 
+    if (mySeq !== tracksFetchSeq) return;
+
     if (!data) {
       data = await window.StaticDataProvider.fetchTracksStatic(state.region);
     }
+
+    if (mySeq !== tracksFetchSeq) return;
 
     state.rawTracks = [...(data.aircraft || []), ...(data.vessels || [])];
     state.meta = data.meta || null;
