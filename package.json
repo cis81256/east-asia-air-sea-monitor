@@ -1,0 +1,12 @@
+{
+  "name": "east-asia-tracker",
+  "version": "1.0.0",
+  "description": "東亞航行動態監控系統 — 即時 ADS-B 航空器與 AIS 船艦追蹤戰情介面",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
