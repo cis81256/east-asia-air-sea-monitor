@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: east-asia-air-sea-monitor
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: echo "Zero dependencies - ready"
+    startCommand: node server.js
+    healthCheckPath: /api/status
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
