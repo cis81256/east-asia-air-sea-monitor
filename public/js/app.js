@@ -80,8 +80,6 @@
     showLabels: true,
     showRings: true,
     showBounds: false,
-    demoSea: false,
-    forceDemoAir: false,
     refreshMs: 15000,
     listFilter: 'mil', // mil | hostile | all
     searchQuery: '',
@@ -94,14 +92,15 @@
     meta: null,
   };
 
+  const clientPhotoCache = new Map();
+  let photoFetchSeq = 0;
+
   // 載入已儲存偏好
   function loadAppSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       if (typeof saved.proxyUrl === 'string') state.proxyUrl = saved.proxyUrl.trim();
       if (typeof saved.refreshMs === 'number') state.refreshMs = saved.refreshMs;
-      if (typeof saved.demoSea === 'boolean') state.demoSea = saved.demoSea;
-      if (typeof saved.forceDemoAir === 'boolean') state.forceDemoAir = saved.forceDemoAir;
     } catch (_) {}
   }
 
@@ -112,8 +111,6 @@
         JSON.stringify({
           proxyUrl: state.proxyUrl,
           refreshMs: state.refreshMs,
-          demoSea: state.demoSea,
-          forceDemoAir: state.forceDemoAir,
         })
       );
     } catch (_) {}
@@ -236,13 +233,11 @@
     const refreshBtn = document.getElementById('btnRefresh');
     refreshBtn.classList.add('spinning');
 
-    const demoSeaParam = state.demoSea ? 'true' : 'auto';
     const base = getApiBase();
-    const apiUrl = `${base}/api/tracks?region=${encodeURIComponent(state.region)}&demoSea=${demoSeaParam}&demoAir=${state.forceDemoAir ? 'true' : 'false'}`;
+    const apiUrl = `${base}/api/tracks?region=${encodeURIComponent(state.region)}`;
 
     let data = null;
     try {
-      // 若尚未確定是否為純靜態託管，或已設定 proxyUrl，優先嘗試後端 API
       if (state.backendAvailable !== false || state.proxyUrl) {
         const res = await fetch(apiUrl, { cache: 'no-store' });
         const contentType = res.headers.get('content-type') || '';
@@ -258,11 +253,7 @@
     }
 
     if (!data) {
-      // GitHub Pages 純靜態模式自動接手
-      data = await window.StaticDataProvider.fetchTracksStatic(state.region, {
-        demoSea: demoSeaParam,
-        forceDemoAir: state.forceDemoAir,
-      });
+      data = await window.StaticDataProvider.fetchTracksStatic(state.region);
     }
 
     state.rawTracks = [...(data.aircraft || []), ...(data.vessels || [])];
@@ -288,30 +279,24 @@
         airBadge.className = 'badge badge-live';
         pulse.classList.remove('warn');
       } else {
-        airBadge.textContent = airMeta.mode === 'demo' ? '展示模擬' : '離線／展示';
-        airBadge.className = 'badge badge-demo';
+        airBadge.textContent = airMeta.provider || '暫時無訊號';
+        airBadge.className = 'badge badge-muted';
         pulse.classList.add('warn');
       }
     }
 
     if (seaMeta) {
       if (seaMeta.mode === 'live') {
-        seaBadge.textContent = `即時 · Open Waters`;
+        seaBadge.textContent = '即時 · Open Waters';
         seaBadge.className = 'badge badge-live';
-      } else if (seaMeta.mode === 'hybrid') {
-        seaBadge.textContent = '即時 + 模擬軍艦';
-        seaBadge.className = 'badge badge-live';
-      } else if (seaMeta.mode === 'empty') {
-        seaBadge.textContent = '等待船舶訊號...';
-        seaBadge.className = 'badge badge-muted';
       } else {
-        seaBadge.textContent = '展示模擬船艦';
-        seaBadge.className = 'badge badge-demo';
+        seaBadge.textContent = '連線同步中...';
+        seaBadge.className = 'badge badge-muted';
       }
     }
 
     const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    const modeLabel = state.backendAvailable ? '後端代理模式' : '純靜態瀏覽模式';
+    const modeLabel = state.backendAvailable ? '即時後端模式' : '純靜態模式（僅船舶）';
     lastText.textContent = `更新時間 ${nowStr} · ${modeLabel}`;
   }
 
@@ -451,13 +436,12 @@
           t.domain === 'air'
             ? `${t.altFt != null ? t.altFt.toLocaleString() + ' ft' : '—'}`
             : `${t.speedKt != null ? t.speedKt + ' kt' : '—'}`;
-        const demoTag = t.source === 'demo' ? ' [模擬]' : '';
         return `
           <div class="target-row" data-id="${window.TacticalIcons.escapeHtml(t.id)}">
             <span class="iff-dot" style="background:${iffMeta.color};box-shadow:0 0 6px ${iffMeta.color};"></span>
             <div class="target-row-main">
               <div class="target-row-title">${window.TacticalIcons.escapeHtml(t.callsign || t.name)}</div>
-              <div class="target-row-sub">${catTag} · ${window.TacticalIcons.escapeHtml(t.countryName || t.country)}${demoTag}</div>
+              <div class="target-row-sub">${catTag} · ${window.TacticalIcons.escapeHtml(t.countryName || t.country)}</div>
             </div>
             <div class="target-row-right">${metric}</div>
           </div>`;
@@ -498,6 +482,7 @@
   }
 
   function selectTrack(id, flyTo = false) {
+    const isNewTarget = state.selectedId !== id;
     state.selectedId = id;
     const track = state.classifiedTracks.find((t) => t.id === id);
     if (!track) return;
@@ -506,20 +491,129 @@
       map.flyTo([track.lat, track.lon], Math.max(map.getZoom(), 8), { duration: 0.65 });
     }
     renderMarkers();
-    showInspector(track);
+    showInspector(track, isNewTarget);
   }
 
   function refreshInspectorIfSelected() {
     if (!state.selectedId) return;
     const track = state.classifiedTracks.find((t) => t.id === state.selectedId);
     if (track) {
-      showInspector(track);
+      showInspector(track, false);
     } else {
       closeInspector();
     }
   }
 
-  function showInspector(track) {
+  function openPhotoLightbox(imageUrl, captionHtml) {
+    document.getElementById('lightboxImg').src = imageUrl;
+    document.getElementById('lightboxCaption').innerHTML = captionHtml;
+    document.getElementById('photoLightbox').classList.remove('hidden');
+  }
+
+  function closePhotoLightbox() {
+    document.getElementById('photoLightbox').classList.add('hidden');
+  }
+
+  function renderPhotoResult(track, photo) {
+    const box = document.getElementById('insPhotoBox');
+    if (!box) return;
+    box.classList.remove('hidden');
+
+    if (photo && photo.found && photo.imageUrl) {
+      const creditText = photo.photographer
+        ? `攝影：${window.TacticalIcons.escapeHtml(photo.photographer)} · ${window.TacticalIcons.escapeHtml(photo.source)}`
+        : `來源：${window.TacticalIcons.escapeHtml(photo.source)}`;
+      const safeTitle = window.TacticalIcons.escapeHtml(track.callsign || track.name || '');
+      const safeLink = photo.link ? window.TacticalIcons.escapeHtml(photo.link) : '';
+      const safeImg = window.TacticalIcons.escapeHtml(photo.imageUrl);
+
+      box.innerHTML = `
+        <div class="photo-frame" id="insPhotoFrame" title="點擊放大檢視">
+          <img src="${safeImg}" alt="${safeTitle}" loading="eager" referrerpolicy="no-referrer" />
+          <span class="photo-zoom-hint">點擊放大</span>
+        </div>
+        <div class="photo-credit">
+          <span>${creditText}</span>
+          ${safeLink ? `<a href="${safeLink}" target="_blank" rel="noopener noreferrer">原圖頁面 ↗</a>` : ''}
+        </div>
+      `;
+
+      const frame = document.getElementById('insPhotoFrame');
+      const img = frame && frame.querySelector('img');
+      if (img) {
+        img.onerror = () => {
+          box.innerHTML = `<div class="photo-empty"><span>照片載入失敗</span>${safeLink ? `<a href="${safeLink}" target="_blank" rel="noopener noreferrer">前往圖庫查看 ↗</a>` : ''}</div>`;
+        };
+      }
+      if (frame) {
+        frame.addEventListener('click', () => {
+          const cap = `${safeTitle} — ${creditText}${safeLink ? ` · <a href="${safeLink}" target="_blank" rel="noopener noreferrer">開啟來源 ↗</a>` : ''}`;
+          openPhotoLightbox(photo.imageUrl, cap);
+        });
+      }
+
+      // 若為船舶且 VesselFinder 回傳補充資料（如實際船名、IMO、船長、建造年份），同步更新情資卡副標
+      if (track.domain === 'sea' && photo.extra) {
+        applyVesselExtraInfo(track, photo.extra);
+      }
+    } else {
+      const searchUrl = photo && photo.searchUrl ? window.TacticalIcons.escapeHtml(photo.searchUrl) : '';
+      box.innerHTML = `
+        <div class="photo-empty">
+          <span>公開圖庫暫無此目標實拍照</span>
+          ${searchUrl ? `<a href="${searchUrl}" target="_blank" rel="noopener noreferrer">外部搜尋 ↗</a>` : ''}
+        </div>
+      `;
+    }
+  }
+
+  async function loadTrackPhoto(track) {
+    const box = document.getElementById('insPhotoBox');
+    if (!box) return;
+
+    const key = track.domain === 'air' ? `air:${track.hex || ''}` : `sea:${track.mmsi || ''}`;
+    if (clientPhotoCache.has(key)) {
+      renderPhotoResult(track, clientPhotoCache.get(key));
+      return;
+    }
+
+    const mySeq = ++photoFetchSeq;
+    box.classList.remove('hidden');
+    box.innerHTML = `<div class="photo-loading">正在載入目標實拍照...</div>`;
+
+    let result = { found: false };
+    try {
+      const base = getApiBase();
+      if (state.backendAvailable !== false || state.proxyUrl) {
+        const params =
+          track.domain === 'air'
+            ? `domain=air&hex=${encodeURIComponent(track.hex || '')}&reg=${encodeURIComponent(track.registration || '')}`
+            : `domain=sea&mmsi=${encodeURIComponent(track.mmsi || '')}`;
+        const res = await fetch(`${base}/api/photo?${params}`);
+        if (res.ok) {
+          result = await res.json();
+        }
+      } else {
+        // 純靜態模式下提供外部查詢連結（Planespotters / VesselFinder）
+        result = {
+          found: false,
+          searchUrl:
+            track.domain === 'air' && track.hex
+              ? `https://www.planespotters.net/hex/${encodeURIComponent(track.hex)}`
+              : track.mmsi
+                ? `https://www.vesselfinder.com/?mmsi=${encodeURIComponent(track.mmsi)}`
+                : null,
+        };
+      }
+    } catch (_) {}
+
+    clientPhotoCache.set(key, result);
+    if (mySeq === photoFetchSeq && state.selectedId === track.id) {
+      renderPhotoResult(track, result);
+    }
+  }
+
+  function showInspector(track, loadPhoto = true) {
     const card = document.getElementById('inspectorCard');
     const iffMeta = window.IffEngine.IFF_META[track.iff] || window.IffEngine.IFF_META.unknown;
     drawHeadingVector(track, iffMeta.color);
@@ -532,12 +626,12 @@
           : track.category === 'civ_air'
             ? '民航飛行器'
             : '一般船艦';
-    const srcLabel = track.source === 'live' ? `即時 (${track.provider})` : '展示模擬資料';
+    const srcLabel = `即時 (${track.provider})`;
 
     document.getElementById('insBadges').innerHTML = `
       <span class="ins-pill" style="background:${iffMeta.bg};color:${iffMeta.color};border:1px solid ${iffMeta.color}66;">${iffMeta.label}</span>
       <span class="ins-pill" style="background:rgba(56,189,248,0.16);color:#bfe6ff;">${catName}</span>
-      <span class="ins-pill" style="background:${track.source === 'live' ? 'rgba(56,217,119,0.16)' : 'rgba(247,201,72,0.18)'};color:${track.source === 'live' ? '#62f29c' : '#ffd966'};">${window.TacticalIcons.escapeHtml(srcLabel)}</span>
+      <span class="ins-pill" style="background:rgba(56,217,119,0.16);color:#62f29c;">${window.TacticalIcons.escapeHtml(srcLabel)}</span>
     `;
 
     document.getElementById('insTitle').textContent = track.callsign || track.name || track.hex || track.mmsi;
@@ -582,6 +676,30 @@
     });
 
     card.classList.remove('hidden');
+
+    if (loadPhoto) {
+      loadTrackPhoto(track);
+    } else if (track.domain === 'sea') {
+      const cachedPhoto = clientPhotoCache.get(`sea:${track.mmsi || ''}`);
+      if (cachedPhoto && cachedPhoto.extra) {
+        applyVesselExtraInfo(track, cachedPhoto.extra);
+      }
+    }
+  }
+
+  function applyVesselExtraInfo(track, extra) {
+    if (!extra) return;
+    const parts = [];
+    if (extra.name && track.name.startsWith('VESSEL ')) {
+      document.getElementById('insTitle').textContent = extra.name;
+    }
+    if (extra.shipType) parts.push(extra.shipType);
+    if (extra.lengthM && extra.beamM) parts.push(`${extra.lengthM}×${extra.beamM}m`);
+    if (extra.yearBuilt) parts.push(`${extra.yearBuilt}年造`);
+    if (extra.imo) parts.push(`IMO ${extra.imo}`);
+    if (parts.length > 0) {
+      document.getElementById('insSub').textContent = `${parts.join(' · ')} · 國籍：${track.countryName} (${track.country})`;
+    }
   }
 
   function closeInspector() {
@@ -673,13 +791,10 @@
     state.showBounds = e.target.checked;
     renderOverlays();
   });
-  const chkDemoSea = document.getElementById('chkDemoSea');
-  chkDemoSea.checked = state.demoSea;
-  chkDemoSea.addEventListener('change', (e) => {
-    state.demoSea = e.target.checked;
-    saveAppSettings();
-    fetchTracks();
-  });
+
+  // 燈箱關閉
+  document.getElementById('btnCloseLightbox').addEventListener('click', closePhotoLightbox);
+  document.getElementById('lightboxBackdrop').addEventListener('click', closePhotoLightbox);
 
   // 目標清單搜尋與子分頁
   document.getElementById('searchInput').addEventListener('input', (e) => {
@@ -741,7 +856,6 @@
     document.getElementById('chkCivilUseCountryIff').checked = state.iffConfig.civilUseCountryIff;
     document.getElementById('proxyUrlInput').value = state.proxyUrl;
     document.getElementById('refreshIntervalSelect').value = String(state.refreshMs);
-    document.getElementById('chkForceDemoAir').checked = state.forceDemoAir;
 
     document.querySelectorAll('.modal-tab').forEach((t) => t.classList.toggle('active', t.getAttribute('data-tab') === defaultTab));
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === defaultTab));
@@ -905,12 +1019,6 @@
     state.refreshMs = Number(e.target.value) || 0;
     saveAppSettings();
     restartPolling();
-  });
-
-  document.getElementById('chkForceDemoAir').addEventListener('change', (e) => {
-    state.forceDemoAir = e.target.checked;
-    saveAppSettings();
-    fetchTracks();
   });
 
   // 啟動首次載入與定時輪詢

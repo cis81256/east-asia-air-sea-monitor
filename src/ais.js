@@ -329,84 +329,17 @@ class AisManager {
     return out;
   }
 
-  getDemoVessels(regionId) {
-    const region = REGIONS[regionId] || REGIONS.taiwan;
-    const elapsedHours = (Date.now() - this.bootTime) / 3600000;
-
-    return DEMO_VESSEL_SEEDS.map((seed) => {
-      const drift = Math.sin(elapsedHours * 1.4 + seed.lon) * 0.14;
-      const rad = (seed.heading * Math.PI) / 180;
-      const dLat = Math.cos(rad) * drift;
-      const dLon = (Math.sin(rad) * drift) / Math.max(0.3, Math.cos((seed.lat * Math.PI) / 180));
-      const lat = Number((seed.lat + dLat).toFixed(5));
-      const lon = Number((seed.lon + dLon).toFixed(5));
-      const countryMeta = COUNTRIES[seed.country] || COUNTRIES.ZZ;
-
-      return {
-        id: `demo_sea_${seed.mmsi}`,
-        domain: 'sea',
-        category: seed.isMil ? 'mil_sea' : 'civ_sea',
-        isMilitary: seed.isMil,
-        callsign: seed.callsign,
-        name: seed.name,
-        mmsi: seed.mmsi,
-        shipType: seed.shipType,
-        shipTypeLabel: seed.shipTypeLabel,
-        destination: seed.destination,
-        country: seed.country,
-        countryName: countryMeta.name,
-        lat,
-        lon,
-        altFt: 0,
-        speedKt: seed.speedKt,
-        heading: seed.heading,
-        seenSec: 2,
-        source: 'demo',
-        provider: 'demo-sim',
-      };
-    }).filter((v) => inBounds(v.lat, v.lon, region.bounds));
-  }
-
-  getVesselsByRegion(regionId = 'taiwan', demoMode = 'auto') {
+  getVesselsByRegion(regionId = 'taiwan') {
     if (regionId === 'east_asia') {
       this.refreshEastAsiaSnapshotsIfNeeded();
     }
 
     const live = this.getLiveVessels(regionId);
-
-    // 若使用者勾選「附加模擬軍艦／展示船舶」且同時有即時船舶 → 混合模式（方便展示軍艦敵我識別，因為真實軍艦多半不開 AIS）
-    if (demoMode === 'true') {
-      const demoMil = this.getDemoVessels(regionId).filter((v) => live.length === 0 || v.isMilitary);
-      return {
-        items: [...live, ...demoMil],
-        meta: {
-          mode: live.length > 0 ? 'hybrid' : 'demo',
-          provider: live.length > 0 ? 'openwaters.io + 模擬軍艦' : 'demo-sim',
-          aisStatus: this.getStatus(),
-          updatedAt: new Date().toISOString(),
-        },
-      };
-    }
-
-    if (live.length > 0 || demoMode === 'false') {
-      return {
-        items: live,
-        meta: {
-          mode: live.length > 0 ? 'live' : 'empty',
-          provider: 'openwaters.io',
-          aisStatus: this.getStatus(),
-          updatedAt: new Date().toISOString(),
-        },
-      };
-    }
-
-    // auto 模式但尚在連線/離線時先顯示展示資料
-    const demo = this.getDemoVessels(regionId);
     return {
-      items: demo,
+      items: live,
       meta: {
-        mode: 'demo',
-        provider: 'demo-sim',
+        mode: live.length > 0 ? 'live' : 'connecting',
+        provider: 'openwaters.io',
         aisStatus: this.getStatus(),
         updatedAt: new Date().toISOString(),
       },
@@ -425,23 +358,5 @@ function shipTypeToLabel(code, isMil) {
   if (code >= 31 && code <= 32) return '拖船';
   return '一般船舶';
 }
-
-const DEMO_VESSEL_SEEDS = [
-  { mmsi: '416001105', callsign: 'ROCS-1105', name: 'ROCS 繼光艦 (FFG-1105)', shipType: 35, shipTypeLabel: '成功級巡防艦 (模擬)', isMil: true, country: 'TW', lat: 25.38, lon: 121.82, speedKt: 18.5, heading: 65, destination: 'KEELUNG PATROL' },
-  { mmsi: '416004001', callsign: 'CGA-4001', name: 'CGA 嘉義艦 (CG-5001)', shipType: 55, shipTypeLabel: '海巡大型巡防艦 (模擬)', isMil: true, country: 'TW', lat: 25.22, lon: 121.05, speedKt: 16.0, heading: 290, destination: 'NORTH STRAIT' },
-  { mmsi: '413990302', callsign: 'CCG-2302', name: '中國海警 2302 (模擬)', shipType: 55, shipTypeLabel: '公務執法船 (模擬)', isMil: true, country: 'CN', lat: 25.68, lon: 120.38, speedKt: 13.5, heading: 150, destination: 'EAST SEA' },
-  { mmsi: '416001801', callsign: 'ROCS-1801', name: 'ROCS 基隆艦 (DDG-1801)', shipType: 35, shipTypeLabel: '基隆級驅逐艦 (模擬)', isMil: true, country: 'TW', lat: 24.48, lon: 122.25, speedKt: 19.2, heading: 175, destination: 'SUAO EAST' },
-  { mmsi: '416001202', callsign: 'ROCS-1202', name: 'ROCS 康定艦 (FFG-1202)', shipType: 35, shipTypeLabel: '康定級巡防艦 (模擬)', isMil: true, country: 'TW', lat: 22.38, lon: 119.95, speedKt: 17.4, heading: 315, destination: 'ZUOYING' },
-  { mmsi: '412880152', callsign: 'PLAN-152', name: 'PLAN 052C 型艦 (模擬)', shipType: 35, shipTypeLabel: '驅逐艦 (模擬)', isMil: true, country: 'CN', lat: 23.85, lon: 119.12, speedKt: 16.5, heading: 205, destination: 'STRAIT' },
-  { mmsi: '412880529', callsign: 'PLAN-529', name: 'PLAN 054A 型艦 (模擬)', shipType: 35, shipTypeLabel: '巡防艦 (模擬)', isMil: true, country: 'CN', lat: 21.82, lon: 121.48, speedKt: 15.0, heading: 80, destination: 'BASHI' },
-  { mmsi: '366998114', callsign: 'USS-DDG114', name: 'USS RALPH JOHNSON (模擬)', shipType: 35, shipTypeLabel: '伯克級驅逐艦 (模擬)', isMil: true, country: 'US', lat: 21.35, lon: 122.15, speedKt: 20.5, heading: 30, destination: 'PHILIPPINE SEA' },
-  { mmsi: '431000179', callsign: 'JS-MAYA', name: 'JS MAYA 摩耶號 (模擬)', shipType: 35, shipTypeLabel: '海上自衛隊護衛艦 (模擬)', isMil: true, country: 'JP', lat: 26.85, lon: 126.95, speedKt: 18.0, heading: 240, destination: 'OKINAWA' },
-  { mmsi: '440000991', callsign: 'ROKS-DDG991', name: 'ROKS 世宗大王艦 (模擬)', shipType: 35, shipTypeLabel: '南韓海軍驅逐艦 (模擬)', isMil: true, country: 'KR', lat: 33.65, lon: 126.25, speedKt: 17.0, heading: 185, destination: 'JEJU' },
-  { mmsi: '548000150', callsign: 'BRP-FF150', name: 'BRP JOSE RIZAL (模擬)', shipType: 35, shipTypeLabel: '菲律賓海軍巡防艦 (模擬)', isMil: true, country: 'PH', lat: 16.85, lon: 119.60, speedKt: 15.5, heading: 350, destination: 'SUBIC' },
-  { mmsi: '273000548', callsign: 'RFS-548', name: 'RFS ADMIRAL PANTELEYEV (模擬)', shipType: 35, shipTypeLabel: '俄羅斯太平洋艦隊 (模擬)', isMil: true, country: 'RU', lat: 41.20, lon: 133.80, speedKt: 16.0, heading: 195, destination: 'VLADIVOSTOK' },
-  { mmsi: '416220188', callsign: 'YM-WIND', name: 'YM WIND 陽明貨櫃輪', shipType: 70, shipTypeLabel: '貨櫃船 (模擬)', isMil: false, country: 'TW', lat: 25.31, lon: 121.62, speedKt: 14.2, heading: 120, destination: 'TWKEL' },
-  { mmsi: '352881204', callsign: 'EVER-ACE', name: 'EVER ACE 長榮貨櫃輪', shipType: 70, shipTypeLabel: '超大型貨櫃船 (模擬)', isMil: false, country: 'PA', lat: 25.48, lon: 121.25, speedKt: 15.8, heading: 235, destination: 'TWTPE' },
-  { mmsi: '636019842', callsign: 'PACIFIC-LNG', name: 'PACIFIC BREEZE LNG', shipType: 84, shipTypeLabel: 'LNG 運輸船 (模擬)', isMil: false, country: 'LR', lat: 22.75, lon: 119.65, speedKt: 13.8, heading: 160, destination: 'TWKHH' },
-];
 
 module.exports = { AisManager };

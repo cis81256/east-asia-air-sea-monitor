@@ -166,10 +166,6 @@
               <span>顯示當前區域框線</span>
               <input type="checkbox" id="chkShowBounds" />
             </label>
-            <label class="switch-row">
-              <span>附加模擬軍艦展示（供測試敵我識別）</span>
-              <input type="checkbox" id="chkDemoSea" />
-            </label>
           </div>
         </section>
 
@@ -220,6 +216,7 @@
           </div>
           <button id="btnCloseInspector" class="icon-btn" aria-label="關閉情資卡">✕</button>
         </div>
+        <div id="insPhotoBox" class="inspector-photo hidden"></div>
         <div class="inspector-grid" id="insGrid"></div>
         <div class="inspector-override">
           <div class="override-title">
@@ -318,7 +315,7 @@
           </div>
 
           <div class="source-card">
-            <h3>3. 自動更新頻率與展示資料</h3>
+            <h3>3. 自動更新頻率</h3>
             <div class="inline-form">
               <label for="refreshIntervalSelect">自動更新間隔：</label>
               <select id="refreshIntervalSelect">
@@ -328,13 +325,19 @@
                 <option value="0">僅手動更新</option>
               </select>
             </div>
-            <label class="checkbox-inline">
-              <input type="checkbox" id="chkForceDemoAir" />
-              <span>航空器強制切換為展示模擬模式（無網路測試用）</span>
-            </label>
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 全螢幕實拍照放大燈箱 -->
+  <div id="photoLightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox-content">
+      <button id="btnCloseLightbox" class="icon-btn lightbox-close" aria-label="關閉照片">✕</button>
+      <img id="lightboxImg" src="" alt="目標實拍照" />
+      <div id="lightboxCaption" class="lightbox-caption"></div>
     </div>
   </div>
 

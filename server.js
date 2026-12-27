@@ -6,6 +6,7 @@ const path = require('path');
 const { REGIONS, COUNTRIES } = require('./src/classifier');
 const { getAircraftByRegion } = require('./src/adsb');
 const { AisManager } = require('./src/ais');
+const { lookupAircraftPhoto, lookupVesselPhoto } = require('./src/photos');
 
 // 讀取可選的 .env 或 .env.local
 function loadEnvFile(filename) {
@@ -129,15 +130,10 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/tracks' && req.method === 'GET') {
       const region = url.searchParams.get('region') || 'taiwan';
-      const demoSea = url.searchParams.get('demoSea') || 'auto'; // auto | true | false
-      const forceDemoAir = url.searchParams.get('demoAir') === 'true';
 
       const [airRes, seaRes] = await Promise.all([
-        getAircraftByRegion(region, {
-          includeDemoOnEmpty: true,
-          forceDemo: forceDemoAir,
-        }),
-        Promise.resolve(aisManager.getVesselsByRegion(region, demoSea)),
+        getAircraftByRegion(region),
+        Promise.resolve(aisManager.getVesselsByRegion(region)),
       ]);
 
       return sendJson(res, 200, {
@@ -150,6 +146,22 @@ const server = http.createServer(async (req, res) => {
         aircraft: airRes.items,
         vessels: seaRes.items,
       });
+    }
+
+    if (pathname === '/api/photo' && req.method === 'GET') {
+      const domain = url.searchParams.get('domain');
+      if (domain === 'air') {
+        const hex = url.searchParams.get('hex') || '';
+        const reg = url.searchParams.get('reg') || '';
+        const photo = await lookupAircraftPhoto(hex, reg);
+        return sendJson(res, 200, photo);
+      }
+      if (domain === 'sea') {
+        const mmsi = url.searchParams.get('mmsi') || '';
+        const photo = await lookupVesselPhoto(mmsi);
+        return sendJson(res, 200, photo);
+      }
+      return sendJson(res, 400, { found: false, error: 'Invalid domain' });
     }
 
     if (pathname === '/api/config/ais-key' && req.method === 'POST') {

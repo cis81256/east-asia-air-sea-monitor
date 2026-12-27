@@ -687,15 +687,169 @@ button, input, select {
   position: absolute;
   right: 14px;
   bottom: 18px;
-  width: 340px;
+  width: 350px;
   max-width: calc(100% - 28px);
-  background: rgba(10, 17, 29, 0.95);
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  background: rgba(10, 17, 29, 0.96);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   padding: 13px 14px;
   z-index: 950;
   backdrop-filter: blur(14px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* 目標實拍照區塊 */
+.inspector-photo {
+  margin-bottom: 10px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(138, 160, 188, 0.22);
+  background: rgba(6, 11, 19, 0.85);
+}
+
+.inspector-photo.hidden {
+  display: none;
+}
+
+.photo-loading {
+  height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: linear-gradient(90deg, rgba(16, 26, 42, 0.8) 25%, rgba(28, 46, 72, 0.85) 50%, rgba(16, 26, 42, 0.8) 75%);
+  background-size: 200% 100%;
+  animation: photoShimmer 1.4s infinite;
+}
+
+@keyframes photoShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.photo-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 175px;
+  overflow: hidden;
+  cursor: zoom-in;
+  background: #050911;
+}
+
+.photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-zoom-hint {
+  position: absolute;
+  right: 7px;
+  top: 7px;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(7, 12, 20, 0.78);
+  color: #d6ebff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.photo-credit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: rgba(8, 14, 24, 0.92);
+}
+
+.photo-credit a {
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.photo-credit a:hover {
+  text-decoration: underline;
+}
+
+.photo-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.photo-empty a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* 全螢幕實拍照放大燈箱 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.lightbox.hidden {
+  display: none;
+}
+
+.lightbox-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 5, 11, 0.88);
+  backdrop-filter: blur(6px);
+}
+
+.lightbox-content {
+  position: relative;
+  max-width: 92vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 1;
+}
+
+.lightbox-content img {
+  max-width: 100%;
+  max-height: 76vh;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+}
+
+.lightbox-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  border-radius: 50%;
+}
+
+.lightbox-caption {
+  font-size: 12.5px;
+  color: #cfe4fa;
+  text-align: center;
+}
+
+.lightbox-caption a {
+  color: var(--accent);
 }
 
 .inspector-card.hidden {
@@ -1159,6 +1313,11 @@ button, input, select {
     bottom: 10px;
     width: auto;
     max-width: none;
+    max-height: 68dvh;
+  }
+
+  .photo-frame {
+    max-height: 145px;
   }
 
   .country-rule-list {

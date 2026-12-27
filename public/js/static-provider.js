@@ -1,7 +1,6 @@
 /**
- * 純靜態模式（GitHub Pages）資料提供者
- * 1. 船舶：直接透過 Open Waters AIS (https://ais.openwaters.io/v1/stream) 免 Key 匿名即時抓回台灣與東亞真實船艦（原生支援 CORS！）
- * 2. 航空：若無自架後端代理網址，會自動啟用展示模擬航空器（因 adsb.lol 未開放瀏覽器 CORS）
+ * 純靜態模式（無後端時）資料提供者 — 僅顯示真實即時資料，不產生任何模擬／離線假目標
+ * 透過 Open Waters AIS (https://ais.openwaters.io/v1/stream) 免 Key 直接抓取台灣與東亞即時船舶
  */
 (function (global) {
   'use strict';
@@ -52,105 +51,20 @@
     return lat >= b.minLat && lat <= b.maxLat && lon >= b.minLon && lon <= b.maxLon;
   }
 
-  const bootTime = Date.now();
+  function inferVesselCountry(mmsi, name) {
+    const mid = MMSI_MID[String(mmsi).slice(0, 3)];
+    if (mid) return mid;
+    const u = String(name || '').toUpperCase();
+    if (/(CHINACOASTGUARD|CHINA\s*COAST\s*GUARD|CCG\b|HAIXUN|HAIJING|PLAN\b)/.test(u)) return 'CN';
+    if (/\b(ROCS|CGA|CG\d{3,4})\b/.test(u)) return 'TW';
+    if (/\b(USS|USNS|USCGC)\b/.test(u)) return 'US';
+    if (/\b(JS|JCG)\b/.test(u)) return 'JP';
+    return 'ZZ';
+  }
+
   const liveVesselCache = new Map();
   const fetchedBoxesTs = new Map();
 
-  const DEMO_AIR = [
-    { hex: '8991A2', callsign: 'ROCAF21', name: 'F-16V 戰隼式戰鬥機', aircraftType: 'F16', isMil: true, country: 'TW', lat: 24.82, lon: 120.72, altFt: 22000, speedKt: 440, heading: 25 },
-    { hex: '8991B8', callsign: 'ROCAF08', name: 'E-2K 鷹眼空中預警機', aircraftType: 'E2', isMil: true, country: 'TW', lat: 23.45, lon: 120.12, altFt: 24500, speedKt: 270, heading: 185 },
-    { hex: '899041', callsign: 'CAL101', name: 'Airbus A350-941', aircraftType: 'A359', isMil: false, country: 'TW', lat: 25.18, lon: 121.38, altFt: 16800, speedKt: 380, heading: 52 },
-    { hex: '899092', callsign: 'EVA215', name: 'Boeing 787-10', aircraftType: 'B78X', isMil: false, country: 'TW', lat: 24.35, lon: 121.05, altFt: 31000, speedKt: 475, heading: 195 },
-    { hex: 'AE12F4', callsign: 'NAVY42', name: 'P-8A 海神反潛巡邏機', aircraftType: 'P8', isMil: true, country: 'US', lat: 21.85, lon: 121.85, altFt: 26000, speedKt: 410, heading: 285 },
-    { hex: 'AE49C1', callsign: 'RCH814', name: 'C-17A 環球霸王運輸機', aircraftType: 'C17', isMil: true, country: 'US', lat: 26.42, lon: 127.68, altFt: 33000, speedKt: 445, heading: 230 },
-    { hex: '84A210', callsign: 'JASDF51', name: 'E-767 空中預警機', aircraftType: 'E767', isMil: true, country: 'JP', lat: 27.65, lon: 126.45, altFt: 29000, speedKt: 390, heading: 215 },
-    { hex: '719204', callsign: 'ROKAF12', name: 'CN-235 巡邏運輸機', aircraftType: 'CN35', isMil: true, country: 'KR', lat: 34.40, lon: 126.90, altFt: 18500, speedKt: 235, heading: 175 },
-    { hex: '789A12', callsign: 'PLAAF09', name: 'Y-8 反潛／電戰機', aircraftType: 'Y8', isMil: true, country: 'CN', lat: 22.95, lon: 118.85, altFt: 21000, speedKt: 310, heading: 135 },
-    { hex: '789B44', callsign: 'PLAAF17', name: 'KJ-500 空中預警機', aircraftType: 'KJ500', isMil: true, country: 'CN', lat: 25.40, lon: 119.85, altFt: 24000, speedKt: 320, heading: 45 },
-    { hex: '780421', callsign: 'CES5007', name: 'Airbus A321neo', aircraftType: 'A21N', isMil: false, country: 'CN', lat: 26.85, lon: 121.15, altFt: 34000, speedKt: 455, heading: 210 },
-    { hex: '841522', callsign: 'ANA853', name: 'Boeing 787-9', aircraftType: 'B789', isMil: false, country: 'JP', lat: 25.35, lon: 122.45, altFt: 28000, speedKt: 430, heading: 245 },
-    { hex: '7582A1', callsign: 'PAF203', name: 'C-295 海上巡邏機', aircraftType: 'C295', isMil: true, country: 'PH', lat: 18.65, lon: 120.75, altFt: 16000, speedKt: 240, heading: 10 },
-    { hex: '154A88', callsign: 'RF94201', name: 'Il-38 反潛巡邏機', aircraftType: 'IL38', isMil: true, country: 'RU', lat: 40.80, lon: 134.20, altFt: 22000, speedKt: 330, heading: 195 },
-  ];
-
-  const DEMO_SEA = [
-    { mmsi: '416001105', callsign: 'ROCS-1105', name: 'ROCS 繼光艦 (FFG-1105)', shipTypeLabel: '成功級巡防艦 (模擬)', isMil: true, country: 'TW', lat: 25.38, lon: 121.82, speedKt: 18.5, heading: 65, destination: 'KEELUNG PATROL' },
-    { mmsi: '416004001', callsign: 'CGA-4001', name: 'CGA 嘉義艦 (CG-5001)', shipTypeLabel: '海巡大型巡防艦 (模擬)', isMil: true, country: 'TW', lat: 25.22, lon: 121.05, speedKt: 16.0, heading: 290, destination: 'NORTH STRAIT' },
-    { mmsi: '413990302', callsign: 'CCG-2302', name: '中國海警 2302 (模擬)', shipTypeLabel: '公務執法船 (模擬)', isMil: true, country: 'CN', lat: 25.68, lon: 120.38, speedKt: 13.5, heading: 150, destination: 'EAST SEA' },
-    { mmsi: '416001801', callsign: 'ROCS-1801', name: 'ROCS 基隆艦 (DDG-1801)', shipTypeLabel: '基隆級驅逐艦 (模擬)', isMil: true, country: 'TW', lat: 24.48, lon: 122.25, speedKt: 19.2, heading: 175, destination: 'SUAO EAST' },
-    { mmsi: '416001202', callsign: 'ROCS-1202', name: 'ROCS 康定艦 (FFG-1202)', shipTypeLabel: '康定級巡防艦 (模擬)', isMil: true, country: 'TW', lat: 22.38, lon: 119.95, speedKt: 17.4, heading: 315, destination: 'ZUOYING' },
-    { mmsi: '412880152', callsign: 'PLAN-152', name: 'PLAN 052C 型艦 (模擬)', shipTypeLabel: '驅逐艦 (模擬)', isMil: true, country: 'CN', lat: 23.85, lon: 119.12, speedKt: 16.5, heading: 205, destination: 'STRAIT' },
-    { mmsi: '366998114', callsign: 'USS-DDG114', name: 'USS RALPH JOHNSON (模擬)', shipTypeLabel: '伯克級驅逐艦 (模擬)', isMil: true, country: 'US', lat: 21.35, lon: 122.15, speedKt: 20.5, heading: 30, destination: 'PHILIPPINE SEA' },
-    { mmsi: '431000179', callsign: 'JS-MAYA', name: 'JS MAYA 摩耶號 (模擬)', shipTypeLabel: '海上自衛隊護衛艦 (模擬)', isMil: true, country: 'JP', lat: 26.85, lon: 126.95, speedKt: 18.0, heading: 240, destination: 'OKINAWA' },
-    { mmsi: '440000991', callsign: 'ROKS-DDG991', name: 'ROKS 世宗大王艦 (模擬)', shipTypeLabel: '南韓海軍驅逐艦 (模擬)', isMil: true, country: 'KR', lat: 33.65, lon: 126.25, speedKt: 17.0, heading: 185, destination: 'JEJU' },
-    { mmsi: '548000150', callsign: 'BRP-FF150', name: 'BRP JOSE RIZAL (模擬)', shipTypeLabel: '菲律賓海軍巡防艦 (模擬)', isMil: true, country: 'PH', lat: 16.85, lon: 119.60, speedKt: 15.5, heading: 350, destination: 'SUBIC' },
-  ];
-
-  function buildDemoAir(regionId) {
-    const reg = REGIONS[regionId] || REGIONS.taiwan;
-    const h = (Date.now() - bootTime) / 3600000;
-    return DEMO_AIR.map((s) => {
-      const phase = Math.sin(h * 4.5 + s.lat) * 0.25;
-      const rad = (s.heading * Math.PI) / 180;
-      const lat = Number((s.lat + Math.cos(rad) * phase).toFixed(5));
-      const lon = Number((s.lon + (Math.sin(rad) * phase) / Math.max(0.3, Math.cos((s.lat * Math.PI) / 180))).toFixed(5));
-      return {
-        id: `demo_air_${s.hex}`,
-        domain: 'air',
-        category: s.isMil ? 'mil_air' : 'civ_air',
-        isMilitary: s.isMil,
-        callsign: s.callsign,
-        name: s.name,
-        hex: s.hex,
-        aircraftType: s.aircraftType,
-        country: s.country,
-        countryName: COUNTRY_NAMES[s.country] || '不明',
-        lat,
-        lon,
-        altFt: s.altFt,
-        speedKt: s.speedKt,
-        heading: s.heading,
-        squawk: s.isMil ? '7701' : '1200',
-        source: 'demo',
-        provider: 'static-demo',
-      };
-    }).filter((x) => inBounds(x.lat, x.lon, reg.bounds));
-  }
-
-  function buildDemoSea(regionId) {
-    const reg = REGIONS[regionId] || REGIONS.taiwan;
-    const h = (Date.now() - bootTime) / 3600000;
-    return DEMO_SEA.map((s) => {
-      const drift = Math.sin(h * 1.4 + s.lon) * 0.14;
-      const rad = (s.heading * Math.PI) / 180;
-      const lat = Number((s.lat + Math.cos(rad) * drift).toFixed(5));
-      const lon = Number((s.lon + (Math.sin(rad) * drift) / Math.max(0.3, Math.cos((s.lat * Math.PI) / 180))).toFixed(5));
-      return {
-        id: `demo_sea_${s.mmsi}`,
-        domain: 'sea',
-        category: s.isMil ? 'mil_sea' : 'civ_sea',
-        isMilitary: s.isMil,
-        callsign: s.callsign,
-        name: s.name,
-        mmsi: s.mmsi,
-        shipTypeLabel: s.shipTypeLabel,
-        destination: s.destination,
-        country: s.country,
-        countryName: COUNTRY_NAMES[s.country] || '不明',
-        lat,
-        lon,
-        altFt: 0,
-        speedKt: s.speedKt,
-        heading: s.heading,
-        source: 'demo',
-        provider: 'static-demo',
-      };
-    }).filter((x) => inBounds(x.lat, x.lon, reg.bounds));
-  }
-
-  /**
-   * 瀏覽器直連 Open Waters AIS（支援 CORS，免 API Key）抓取快照
-   */
   async function fetchOpenWatersSnapshotBrowser(bbox) {
     const key = bbox.join(',');
     const now = Date.now();
@@ -211,10 +125,9 @@
     }
   }
 
-  async function fetchTracksStatic(regionId, { demoSea = 'auto' } = {}) {
+  async function fetchTracksStatic(regionId) {
     const reg = REGIONS[regionId] || REGIONS.taiwan;
     if (regionId === 'east_asia') {
-      // 匿名上限 2 條並行連線、單區 <=100 平方度：同時抓取台灣周邊與東海／沖繩／日韓
       await Promise.all([
         fetchOpenWatersSnapshotBrowser([20.5, 117.2, 26.8, 124.8]),
         fetchOpenWatersSnapshotBrowser([26.8, 120.8, 35.0, 132.0]),
@@ -226,8 +139,12 @@
     const liveVessels = [];
     for (const v of liveVesselCache.values()) {
       if (v.lat == null || v.lon == null || !inBounds(v.lat, v.lon, reg.bounds)) continue;
-      const isMil = v.shipType === 35 || v.shipType === 55 || /\b(USS|ROCS|JS|CG|CCG|PLAN|NAVY|PATROL|COAST\s*GUARD)\b/i.test(v.name);
-      const cc = MMSI_MID[v.mmsi.slice(0, 3)] || 'ZZ';
+      const isMil =
+        v.shipType === 35 ||
+        v.shipType === 55 ||
+        /\b(USS|USNS|USCGC|ROCS|JS|JCG|ROKS|BRP|CG\d{3,4}|CCG|PLAN|NAVY|PATROL|COAST\s*GUARD)\b/i.test(v.name) ||
+        /(CHINACOASTGUARD|HAIJING|HAIXUN)/i.test(v.name);
+      const cc = inferVesselCountry(v.mmsi, v.name);
       liveVessels.push({
         id: `sea_${v.mmsi}`,
         domain: 'sea',
@@ -247,29 +164,26 @@
         speedKt: v.speedKt,
         heading: v.heading,
         source: 'live',
-        provider: 'openwaters.io (瀏覽器直連)',
+        provider: 'openwaters.io',
       });
     }
-
-    const demoVessels = demoSea === 'true' ? buildDemoSea(regionId) : (liveVessels.length === 0 && demoSea !== 'false' ? buildDemoSea(regionId) : []);
-    const vessels = [...liveVessels.slice(0, 400), ...demoVessels];
 
     return {
       region: regionId,
       updatedAt: new Date().toISOString(),
       meta: {
         air: {
-          mode: 'demo-fallback',
-          provider: '純靜態展示模式（接自架後端可顯示即時 ADS-B）',
+          mode: 'unavailable',
+          provider: '需透過後端（Render）讀取',
           updatedAt: new Date().toISOString(),
         },
         sea: {
-          mode: liveVessels.length > 0 ? (demoVessels.length > 0 ? 'hybrid' : 'live') : 'demo',
-          provider: liveVessels.length > 0 ? 'openwaters.io (免 Key 即時)' : '靜態模擬船艦',
+          mode: liveVessels.length > 0 ? 'live' : 'connecting',
+          provider: 'openwaters.io',
         },
       },
-      aircraft: buildDemoAir(regionId),
-      vessels,
+      aircraft: [],
+      vessels: liveVessels.slice(0, 500),
     };
   }
 

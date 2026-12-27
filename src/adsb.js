@@ -188,73 +188,8 @@ function normalizeAircraft(raw, forcedMil = false, provider = 'adsb.lol') {
   };
 }
 
-const DEMO_AIRCRAFT_SEEDS = [
-  { hex: '8991A2', callsign: 'ROCAF21', name: 'F-16V 戰隼式戰鬥機', aircraftType: 'F16', isMil: true, country: 'TW', lat: 24.82, lon: 120.72, altFt: 22000, speedKt: 440, heading: 25 },
-  { hex: '8991B8', callsign: 'ROCAF08', name: 'E-2K 鷹眼空中預警機', aircraftType: 'E2', isMil: true, country: 'TW', lat: 23.45, lon: 120.12, altFt: 24500, speedKt: 270, heading: 185 },
-  { hex: '899041', callsign: 'CAL101', name: 'Airbus A350-941', aircraftType: 'A359', isMil: false, country: 'TW', lat: 25.18, lon: 121.38, altFt: 16800, speedKt: 380, heading: 52 },
-  { hex: '899092', callsign: 'EVA215', name: 'Boeing 787-10', aircraftType: 'B78X', isMil: false, country: 'TW', lat: 24.35, lon: 121.05, altFt: 31000, speedKt: 475, heading: 195 },
-  { hex: 'AE12F4', callsign: 'NAVY42', name: 'P-8A 海神反潛巡邏機', aircraftType: 'P8', isMil: true, country: 'US', lat: 21.85, lon: 121.85, altFt: 26000, speedKt: 410, heading: 285 },
-  { hex: 'AE49C1', callsign: 'RCH814', name: 'C-17A 環球霸王運輸機', aircraftType: 'C17', isMil: true, country: 'US', lat: 26.42, lon: 127.68, altFt: 33000, speedKt: 445, heading: 230 },
-  { hex: '84A210', callsign: 'JASDF51', name: 'E-767 空中預警機', aircraftType: 'E767', isMil: true, country: 'JP', lat: 27.65, lon: 126.45, altFt: 29000, speedKt: 390, heading: 215 },
-  { hex: '719204', callsign: 'ROKAF12', name: 'CN-235 巡邏運輸機', aircraftType: 'CN35', isMil: true, country: 'KR', lat: 34.40, lon: 126.90, altFt: 18500, speedKt: 235, heading: 175 },
-  { hex: '789A12', callsign: 'PLAAF09', name: 'Y-8 反潛／電戰機', aircraftType: 'Y8', isMil: true, country: 'CN', lat: 22.95, lon: 118.85, altFt: 21000, speedKt: 310, heading: 135 },
-  { hex: '789B44', callsign: 'PLAAF17', name: 'KJ-500 空中預警機', aircraftType: 'KJ500', isMil: true, country: 'CN', lat: 25.40, lon: 119.85, altFt: 24000, speedKt: 320, heading: 45 },
-  { hex: '780421', callsign: 'CES5007', name: 'Airbus A321neo', aircraftType: 'A21N', isMil: false, country: 'CN', lat: 26.85, lon: 121.15, altFt: 34000, speedKt: 455, heading: 210 },
-  { hex: '841522', callsign: 'ANA853', name: 'Boeing 787-9', aircraftType: 'B789', isMil: false, country: 'JP', lat: 25.35, lon: 122.45, altFt: 28000, speedKt: 430, heading: 245 },
-  { hex: '7582A1', callsign: 'PAF203', name: 'C-295 海上巡邏機', aircraftType: 'C295', isMil: true, country: 'PH', lat: 18.65, lon: 120.75, altFt: 16000, speedKt: 240, heading: 10 },
-  { hex: '154A88', callsign: 'RF94201', name: 'Il-38 反潛巡邏機', aircraftType: 'IL38', isMil: true, country: 'RU', lat: 40.80, lon: 134.20, altFt: 22000, speedKt: 330, heading: 195 },
-];
-
-const bootTime = Date.now();
-
-function getDemoAircraft(regionId) {
+async function getAircraftByRegion(regionId = 'taiwan') {
   const region = REGIONS[regionId] || REGIONS.taiwan;
-  const elapsedHours = (Date.now() - bootTime) / 3600000;
-
-  return DEMO_AIRCRAFT_SEEDS.map((seed) => {
-    const phase = Math.sin(elapsedHours * 4.5 + seed.lat) * 0.28;
-    const rad = (seed.heading * Math.PI) / 180;
-    const dLat = Math.cos(rad) * phase;
-    const dLon = (Math.sin(rad) * phase) / Math.max(0.3, Math.cos((seed.lat * Math.PI) / 180));
-    const lat = Number((seed.lat + dLat).toFixed(5));
-    const lon = Number((seed.lon + dLon).toFixed(5));
-    const countryMeta = COUNTRIES[seed.country] || COUNTRIES.ZZ;
-
-    return {
-      id: `demo_air_${seed.hex}`,
-      domain: 'air',
-      category: seed.isMil ? 'mil_air' : 'civ_air',
-      isMilitary: seed.isMil,
-      callsign: seed.callsign,
-      name: seed.name,
-      hex: seed.hex,
-      registration: null,
-      aircraftType: seed.aircraftType,
-      country: seed.country,
-      countryName: countryMeta.name,
-      lat,
-      lon,
-      altFt: seed.altFt,
-      speedKt: seed.speedKt,
-      heading: seed.heading,
-      squawk: seed.isMil ? '7701' : '1200',
-      verticalRate: 0,
-      seenSec: 1,
-      source: 'demo',
-      provider: 'demo-sim',
-    };
-  }).filter((a) => inBounds(a.lat, a.lon, region.bounds));
-}
-
-async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = true, forceDemo = false } = {}) {
-  const region = REGIONS[regionId] || REGIONS.taiwan;
-
-  if (forceDemo) {
-    return {
-      items: getDemoAircraft(region.id),
-      meta: { mode: 'demo', provider: 'demo-sim', updatedAt: new Date().toISOString(), error: null },
-    };
-  }
 
   const cached = regionCache.get(region.id);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
@@ -347,12 +282,7 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
   }
 
   let items = Array.from(byHex.values());
-  let mode = 'live';
-
-  if (items.length === 0 && includeDemoOnEmpty) {
-    items = getDemoAircraft(region.id);
-    mode = 'demo-fallback';
-  }
+  const mode = items.length > 0 || providersUsed.size > 0 ? 'live' : 'unavailable';
 
   if (items.length > 900) {
     const mils = items.filter((x) => x.isMilitary);
@@ -360,14 +290,14 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
     items = [...mils, ...civs];
   }
 
-  const providerStr = Array.from(providersUsed).join(' + ') || 'demo-sim';
+  const providerStr = Array.from(providersUsed).join(' + ') || 'none';
   const result = {
     items,
     meta: {
       mode,
-      provider: mode === 'live' ? providerStr : 'demo-sim',
+      provider: providerStr,
       updatedAt: new Date().toISOString(),
-      error: mode === 'live' ? null : (errors[0] || null),
+      error: mode === 'live' ? null : (errors[0] || '目前無法取得即時航空訊號'),
     },
   };
 
@@ -377,5 +307,4 @@ async function getAircraftByRegion(regionId = 'taiwan', { includeDemoOnEmpty = t
 
 module.exports = {
   getAircraftByRegion,
-  getDemoAircraft,
 };
