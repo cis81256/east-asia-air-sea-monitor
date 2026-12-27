@@ -29,6 +29,14 @@ function loadEnvFile(filename) {
 loadEnvFile('.env');
 loadEnvFile('.env.local');
 
+// 防止 Node 22 fetch/SSE 上游串流偶發斷線例外導致服務重啟 (502)
+process.on('unhandledRejection', (err) => {
+  console.error('[UnhandledRejection]', err && err.message ? err.message : err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[UncaughtException]', err && err.message ? err.message : err);
+});
+
 const PORT = Number(process.env.PORT) || 3880;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const aisManager = new AisManager();
