@@ -181,14 +181,29 @@ function pruneStaleAircraft() {
 
 /**
  * 單一循序背景迴圈：永遠不會有兩個請求同時發出，徹底避免撞 429 頻率限制
- * 每輪固定順序：台灣全區 -> 全球軍機(東亞) -> 輪流 1 個東亞樞紐 -> 休息 16 秒
+ * 優先順序：1. 全球軍機(東亞) -> 2. 台灣全區 -> 3. 東亞樞紐輪詢 -> 休息 16 秒
  */
 async function sequentialPollLoop() {
   let isFirstCycle = true;
   while (true) {
     let anySuccess = false;
 
-    // 1. 台灣全區 250 NM（涵蓋北台灣、整個台灣、海峽、巴士海峽）
+    // 1. 最優先抓全球軍機端點（確保 Render 剛喚醒就能第一時間顯示東亞所有軍機）
+    try {
+      const mil = await fetchSmart(
+        'https://api.adsb.lol/v2/mil',
+        'https://opendata.adsb.fi/api/v2/mil'
+      );
+      upsertBatch(mil.list, true, mil.provider);
+      activeProvider = mil.provider;
+      lastUpdatedAt = new Date().toISOString();
+      lastError = null;
+      anySuccess = true;
+    } catch (err) {
+      lastError = err.message;
+    }
+
+    // 2. 台灣全區 250 NM（涵蓋北台灣、整個台灣、海峽、巴士海峽）
     try {
       const tw = await fetchSmart(
         'https://api.adsb.lol/v2/lat/23.7/lon/120.95/dist/250',
@@ -200,25 +215,14 @@ async function sequentialPollLoop() {
       lastError = null;
       anySuccess = true;
     } catch (err) {
-      lastError = err.message;
+      if (!anySuccess) lastError = err.message;
     }
 
+    // 等「東亞軍機 + 台灣全區」都抓完才放行首輪等候
     if (initialReadyResolve) {
       initialReadyResolve();
       initialReadyResolve = null;
     }
-
-    // 2. 全球軍機（過濾東亞）
-    try {
-      const mil = await fetchSmart(
-        'https://api.adsb.lol/v2/mil',
-        'https://opendata.adsb.fi/api/v2/mil'
-      );
-      upsertBatch(mil.list, true, mil.provider);
-      if (!activeProvider) activeProvider = mil.provider;
-      lastUpdatedAt = new Date().toISOString();
-      anySuccess = true;
-    } catch (_) {}
 
     // 3. 依序輪詢 2 個（首輪 3 個）東亞樞紐補齊日／韓／菲／沖繩／大陸沿海
     const hubsPerRound = isFirstCycle ? 3 : 2;
@@ -256,7 +260,7 @@ async function getAircraftByRegion(regionId = 'taiwan') {
   const region = REGIONS[regionId] || REGIONS.taiwan;
 
   if (aircraftStore.size === 0 && !lastUpdatedAt) {
-    await Promise.race([initialReadyPromise, sleep(5000)]);
+    await Promise.race([initialReadyPromise, sleep(7000)]);
   }
 
   let items = [];
@@ -285,7 +289,7 @@ async function getAircraftByRegion(regionId = 'taiwan') {
 
 function getAdsbHealth() {
   return {
-    version: '1.5-seq-poller',
+    version: '1.6-mil-priority',
     provider: activeProvider,
     totalCached: aircraftStore.size,
     lastUpdatedAt,

@@ -7,6 +7,7 @@
       name: '北台灣',
       center: [25.05, 121.55],
       zoom: 9,
+      mobileZoom: 8,
       bounds: [
         [24.0, 119.6],
         [26.4, 123.2],
@@ -17,6 +18,7 @@
       name: '整個台灣',
       center: [23.7, 120.95],
       zoom: 7,
+      mobileZoom: 6,
       bounds: [
         [20.5, 117.2],
         [26.8, 124.8],
@@ -25,14 +27,19 @@
     east_asia: {
       id: 'east_asia',
       name: '東亞地區',
-      center: [28.0, 123.5],
+      center: [27.5, 123.0],
       zoom: 5,
+      mobileZoom: 4,
       bounds: [
         [5.0, 100.0],
         [47.0, 148.0],
       ],
     },
   };
+
+  function getRegionZoom(regionCfg) {
+    return window.innerWidth <= 640 && regionCfg.mobileZoom ? regionCfg.mobileZoom : regionCfg.zoom;
+  }
 
   // 全部採用免 API Key、無浮水印的公開圖磚來源
   const BASEMAPS = {
@@ -122,7 +129,7 @@
   // ==================== 初始化地圖 ====================
   const map = L.map('map', {
     center: REGIONS.taiwan.center,
-    zoom: REGIONS.taiwan.zoom,
+    zoom: getRegionZoom(REGIONS.taiwan),
     zoomControl: false,
     preferCanvas: true,
     minZoom: 3,
@@ -319,9 +326,81 @@
     });
 
     updateCounters();
+    updateMilQuickJump();
     renderMarkers();
     renderTargetList();
     refreshInspectorIfSelected();
+  }
+
+  function updateMilQuickJump() {
+    const fab = document.getElementById('btnMilQuickJump');
+    const dot = document.getElementById('milFabDot');
+    const txt = document.getElementById('milFabText');
+    const listEl = document.getElementById('milJumpList');
+    if (!fab || !dot || !txt || !listEl) return;
+
+    const mils = state.classifiedTracks.filter((t) => t.isMilitary);
+    const milAir = mils.filter((t) => t.domain === 'air').length;
+    const milSea = mils.filter((t) => t.domain === 'sea').length;
+    const hasHostile = mils.some((t) => t.iff === 'hostile');
+
+    txt.textContent = `軍機 ${milAir} · 軍艦 ${milSea}`;
+    fab.classList.toggle('has-hostile', hasHostile);
+    dot.className = 'mil-fab-dot' + (hasHostile ? ' hostile' : mils.length > 0 ? ' active' : '');
+
+    const iffOrder = { hostile: 0, own: 1, allied: 2, unknown: 3, neutral: 4 };
+    const sorted = [...mils].sort((a, b) => {
+      const d = (iffOrder[a.iff] ?? 9) - (iffOrder[b.iff] ?? 9);
+      if (d !== 0) return d;
+      if (a.domain !== b.domain) return a.domain === 'air' ? -1 : 1;
+      return String(a.callsign || '').localeCompare(String(b.callsign || ''));
+    });
+
+    if (sorted.length === 0) {
+      listEl.innerHTML = `<div class="empty-list">目前區域無開啟 ADS-B / AIS 之軍用目標<br/><small>可切換至「東亞地區」擴大搜尋範圍</small></div>`;
+      return;
+    }
+
+    listEl.innerHTML = sorted
+      .map((t) => {
+        const iffMeta = window.IffEngine.IFF_META[t.iff] || window.IffEngine.IFF_META.unknown;
+        const typeStr = t.domain === 'air' ? `軍機 ${t.aircraftType || ''}`.trim() : '軍艦／海巡';
+        const metric =
+          t.domain === 'air'
+            ? (t.altFt != null ? `${t.altFt.toLocaleString()} ft` : '—')
+            : (t.speedKt != null ? `${t.speedKt} kt` : '—');
+        return `
+          <div class="target-row" data-jumpid="${window.TacticalIcons.escapeHtml(t.id)}">
+            <span class="iff-dot" style="background:${iffMeta.color};box-shadow:0 0 6px ${iffMeta.color};"></span>
+            <div class="target-row-main">
+              <div class="target-row-title">${window.TacticalIcons.escapeHtml(t.callsign || t.name)}</div>
+              <div class="target-row-sub">${window.TacticalIcons.escapeHtml(typeStr)} · ${window.TacticalIcons.escapeHtml(t.countryName || t.country)} (${iffMeta.label})</div>
+            </div>
+            <div class="target-row-right">${metric}</div>
+          </div>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('[data-jumpid]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.getAttribute('data-jumpid');
+        const track = state.classifiedTracks.find((x) => x.id === id);
+        if (!track) return;
+        // 確保對應圖層與 IFF 篩選已開啟，讓目標必定顯示在地圖上
+        if (!state.layers[track.category]) {
+          state.layers[track.category] = true;
+          syncLayerButtons();
+        }
+        if (!state.iffFilter[track.iff]) {
+          state.iffFilter[track.iff] = true;
+          document.querySelectorAll('.iff-chip').forEach((c) => {
+            if (c.getAttribute('data-iff') === track.iff) c.classList.add('active');
+          });
+        }
+        document.getElementById('milJumpPanel').classList.add('hidden');
+        selectTrack(id, true);
+      });
+    });
   }
 
   function getVisibleTracks() {
@@ -724,7 +803,7 @@
       state.region = rId;
       document.querySelectorAll('.region-btn').forEach((b) => b.classList.toggle('active', b === btn));
       const r = REGIONS[rId];
-      map.flyTo(r.center, r.zoom, { duration: 0.75 });
+      map.flyTo(r.center, getRegionZoom(r), { duration: 0.75 });
       renderOverlays();
       fetchTracks();
     });
@@ -796,6 +875,15 @@
   document.getElementById('chkShowBounds').addEventListener('change', (e) => {
     state.showBounds = e.target.checked;
     renderOverlays();
+  });
+
+  // 軍用目標快跳面板開關
+  const milJumpPanel = document.getElementById('milJumpPanel');
+  document.getElementById('btnMilQuickJump').addEventListener('click', () => {
+    milJumpPanel.classList.toggle('hidden');
+  });
+  document.getElementById('btnCloseMilJump').addEventListener('click', () => {
+    milJumpPanel.classList.add('hidden');
   });
 
   // 燈箱關閉

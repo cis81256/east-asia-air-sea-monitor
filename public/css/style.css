@@ -682,6 +682,103 @@ button, input, select {
   backdrop-filter: blur(8px);
 }
 
+/* ==================== 軍用目標快跳懸浮鈕與清單 ==================== */
+.mil-fab {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 860;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(10, 18, 32, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e4f4ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.mil-fab:hover {
+  border-color: var(--accent);
+}
+
+.mil-fab.has-hostile {
+  border-color: rgba(255, 59, 78, 0.7);
+  box-shadow: 0 0 18px rgba(255, 59, 78, 0.28);
+}
+
+.mil-fab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.mil-fab-dot.active {
+  background: var(--iff-allied);
+  box-shadow: 0 0 8px var(--iff-allied);
+}
+
+.mil-fab-dot.hostile {
+  background: var(--iff-hostile);
+  box-shadow: 0 0 9px var(--iff-hostile);
+  animation: pulseDot 1.4s infinite;
+}
+
+.mil-fab-arrow {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.mil-jump-panel {
+  position: absolute;
+  left: 12px;
+  top: 52px;
+  width: 310px;
+  max-width: calc(100% - 24px);
+  max-height: 55vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 17, 29, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  z-index: 960;
+  overflow: hidden;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+.mil-jump-panel.hidden {
+  display: none;
+}
+
+.mil-jump-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #cfe8ff;
+}
+
+.mil-jump-list {
+  padding: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 /* ==================== 目標情資卡 ==================== */
 .inspector-card {
   position: absolute;
@@ -1305,6 +1402,23 @@ button, input, select {
     background: rgba(56, 189, 248, 0.22);
     border-color: rgba(56, 189, 248, 0.5);
     color: #e8f8ff;
+  }
+
+  .mil-fab {
+    top: 52px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+
+  .mil-jump-panel {
+    top: 92px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+    max-height: 52dvh;
   }
 
   .inspector-card {

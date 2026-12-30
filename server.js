@@ -129,7 +129,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/status' && req.method === 'GET') {
       return sendJson(res, 200, {
         ok: true,
-        version: '1.5-seq-poller',
+        version: '1.6-mil-priority',
         serverTime: new Date().toISOString(),
         regions: REGIONS,
         countries: COUNTRIES,

@@ -203,6 +203,21 @@
         <button class="q-chip active" data-layer="civ_sea">船艦</button>
       </div>
 
+      <!-- 軍用目標快跳懸浮按鈕與彈出清單（電腦／手機通用） -->
+      <button id="btnMilQuickJump" class="mil-fab" type="button" title="快速列出並跳轉至目前偵測到的軍機與軍艦">
+        <span id="milFabDot" class="mil-fab-dot"></span>
+        <span id="milFabText">軍機 0 · 軍艦 0</span>
+        <span class="mil-fab-arrow">▾</span>
+      </button>
+
+      <div id="milJumpPanel" class="mil-jump-panel hidden" aria-label="軍用目標快速跳轉清單">
+        <div class="mil-jump-header">
+          <span>即時軍用／公務目標快跳</span>
+          <button id="btnCloseMilJump" class="icon-btn" aria-label="關閉清單">✕</button>
+        </div>
+        <div id="milJumpList" class="mil-jump-list"></div>
+      </div>
+
       <!-- 座標 HUD -->
       <div class="hud-coords desktop-only" id="hudCoords">23.700°N, 120.950°E</div>
 
